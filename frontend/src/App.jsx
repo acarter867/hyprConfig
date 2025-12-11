@@ -1,18 +1,18 @@
-import { useState } from 'react';
-import logo from './assets/images/logo-universal.png';
 import './App.css';
-import { ReadMonitors } from '../wailsjs/go/main/App';
 import MonitorsView from './components/monitorView';
-function App() {
-    const handleGetMonitorConfig = async () => {
-        const result = await ReadMonitors();
-        console.log(result);
-    };
 
+function App() {
     return (
-        <div>
-            <button onClick={handleGetMonitorConfig}>Read Monitor config</button>
-            <MonitorsView></MonitorsView>
+        <div className="app-shell">
+            <header className="app-header">
+                <div>
+                    <h1>Monitor Layout</h1>
+                    <p className="subtitle">Rearrange displays, adjust modes, and export your Hyprland config.</p>
+                </div>
+            </header>
+            <main>
+                <MonitorsView />
+            </main>
         </div>
     );
 }

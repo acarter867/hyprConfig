@@ -1,87 +1,106 @@
-import { useEffect, useState, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { GetMonitorsJSON, WriteMonitorConfig } from '../../wailsjs/go/main/App';
+import './monitorView.css';
 
 function MonitorsCanvas({ monitors, selected, onSelect, onMove }) {
     const [dragging, setDragging] = useState(null); // { name, offsetX, offsetY }
+    const [canvasSize, setCanvasSize] = useState({ width: 1200, height: 700 });
     const canvasRef = useRef(null);
-
-    const canvasWidth = 1200;
-    const canvasHeight = 700;
-
-    const bounds = monitors.reduce(
-        (acc, m) => ({
-            minX: Math.min(acc.minX, m.x),
-            minY: Math.min(acc.minY, m.y),
-            maxX: Math.max(acc.maxX, m.x + m.width),
-            maxY: Math.max(acc.maxY, m.y + m.height),
-        }),
-        { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity },
-    );
-    const PADDING = 600; // space in pixels (in monitor coordinate space)
-
-    const paddedBounds = {
-        minX: bounds.minX - PADDING,
-        minY: bounds.minY - PADDING,
-        maxX: bounds.maxX + PADDING,
-        maxY: bounds.maxY + PADDING,
-    };
-
-    const scaleX = canvasWidth / (paddedBounds.maxX - paddedBounds.minX);
-    const scaleY = canvasHeight / (paddedBounds.maxY - paddedBounds.minY);
-    const scale = Math.min(scaleX, scaleY);
-
     const SNAP_DISTANCE = 800;
-
-    const snapPosition = (name, rawX, rawY) => {
-        let snappedX = rawX;
-        let snappedY = rawY;
-
-        const draggedMonitor = monitors.find((m) => m.name === name);
-        if (!draggedMonitor) return { snappedX, snappedY };
-
-        monitors.forEach((other) => {
-            if (other.name === name) return;
-
-            const otherRight = other.x + other.width;
-            const otherBottom = other.y + other.height;
-
-            // Snap left edge to right edge
-            if (Math.abs(rawX - otherRight) < SNAP_DISTANCE) {
-                snappedX = otherRight;
-            }
-
-            // Snap right edge to left edge
-            if (Math.abs(rawX + draggedMonitor.width - other.x) < SNAP_DISTANCE) {
-                snappedX = other.x - draggedMonitor.width;
-            }
-
-            // Snap top edge to bottom edge
-            if (Math.abs(rawY - otherBottom) < SNAP_DISTANCE) {
-                snappedY = otherBottom;
-            }
-
-            // Snap bottom edge to top edge
-            if (Math.abs(rawY + draggedMonitor.height - other.y) < SNAP_DISTANCE) {
-                snappedY = other.y - draggedMonitor.height;
-            }
-
-            // Align tops
-            if (Math.abs(rawY - other.y) < SNAP_DISTANCE) {
-                snappedY = other.y;
-            }
-
-            // Align lefts
-            if (Math.abs(rawX - other.x) < SNAP_DISTANCE) {
-                snappedX = other.x;
-            }
-        });
-
-        return { snappedX, snappedY };
-    };
+    const PADDING = 600;
+    const hasMonitors = monitors.length > 0;
 
     useEffect(() => {
-        const handleMouseMove = (e) => {
-            if (!dragging) return;
+        const handleResize = () => {
+            const width = Math.max(640, Math.min(window.innerWidth - 48, 1200));
+            const height = Math.round(width * 0.6);
+            setCanvasSize({ width, height });
+        };
+
+        handleResize();
+        window.addEventListener('resize', handleResize);
+        return () => window.removeEventListener('resize', handleResize);
+    }, []);
+
+    const bounds = useMemo(() => {
+        if (!hasMonitors) {
+            return { minX: 0, minY: 0, maxX: 1, maxY: 1 };
+        }
+
+        return monitors.reduce(
+            (acc, m) => ({
+                minX: Math.min(acc.minX, m.x),
+                minY: Math.min(acc.minY, m.y),
+                maxX: Math.max(acc.maxX, m.x + m.width),
+                maxY: Math.max(acc.maxY, m.y + m.height),
+            }),
+            { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity },
+        );
+    }, [hasMonitors, monitors]);
+
+    const paddedBounds = useMemo(
+        () => ({
+            minX: bounds.minX - PADDING,
+            minY: bounds.minY - PADDING,
+            maxX: bounds.maxX + PADDING,
+            maxY: bounds.maxY + PADDING,
+        }),
+        [bounds],
+    );
+
+    const scale = useMemo(() => {
+        const scaleX = canvasSize.width / (paddedBounds.maxX - paddedBounds.minX || 1);
+        const scaleY = canvasSize.height / (paddedBounds.maxY - paddedBounds.minY || 1);
+        return Math.min(scaleX, scaleY);
+    }, [canvasSize.height, canvasSize.width, paddedBounds.maxX, paddedBounds.minX, paddedBounds.maxY, paddedBounds.minY]);
+
+    const snapPosition = useCallback(
+        (name, rawX, rawY) => {
+            let snappedX = rawX;
+            let snappedY = rawY;
+
+            const draggedMonitor = monitors.find((m) => m.name === name);
+            if (!draggedMonitor) return { snappedX, snappedY };
+
+            monitors.forEach((other) => {
+                if (other.name === name) return;
+
+                const otherRight = other.x + other.width;
+                const otherBottom = other.y + other.height;
+
+                if (Math.abs(rawX - otherRight) < SNAP_DISTANCE) {
+                    snappedX = otherRight;
+                }
+
+                if (Math.abs(rawX + draggedMonitor.width - other.x) < SNAP_DISTANCE) {
+                    snappedX = other.x - draggedMonitor.width;
+                }
+
+                if (Math.abs(rawY - otherBottom) < SNAP_DISTANCE) {
+                    snappedY = otherBottom;
+                }
+
+                if (Math.abs(rawY + draggedMonitor.height - other.y) < SNAP_DISTANCE) {
+                    snappedY = other.y - draggedMonitor.height;
+                }
+
+                if (Math.abs(rawY - other.y) < SNAP_DISTANCE) {
+                    snappedY = other.y;
+                }
+
+                if (Math.abs(rawX - other.x) < SNAP_DISTANCE) {
+                    snappedX = other.x;
+                }
+            });
+
+            return { snappedX, snappedY };
+        },
+        [monitors],
+    );
+
+    const handleMouseMove = useCallback(
+        (e) => {
+            if (!dragging || !canvasRef.current) return;
 
             const canvasRect = canvasRef.current.getBoundingClientRect();
             const offsetX = e.clientX - canvasRect.left - dragging.offsetX;
@@ -92,36 +111,33 @@ function MonitorsCanvas({ monitors, selected, onSelect, onMove }) {
 
             const { snappedX, snappedY } = snapPosition(dragging.name, rawX, rawY);
             onMove(dragging.name, snappedX, snappedY);
-        };
+        },
+        [dragging, onMove, paddedBounds.minX, paddedBounds.minY, scale, snapPosition],
+    );
 
-        const handleMouseUp = () => {
-            setDragging(null);
-        };
+    const handleMouseUp = useCallback(() => {
+        setDragging(null);
+    }, []);
+
+    useEffect(() => {
+        if (!dragging) return undefined;
 
         window.addEventListener('mousemove', handleMouseMove);
         window.addEventListener('mouseup', handleMouseUp);
-
         return () => {
             window.removeEventListener('mousemove', handleMouseMove);
             window.removeEventListener('mouseup', handleMouseUp);
         };
-    }, [dragging, scale, bounds, monitors]);
+    }, [dragging, handleMouseMove, handleMouseUp]);
 
     return (
         <div
             ref={canvasRef}
-            style={{
-                position: 'relative',
-                width: `${canvasWidth}px`,
-                height: `${canvasHeight}px`,
-                border: '2px dashed gray',
-                background: '#fdfdfd',
-                marginBottom: '2rem',
-                marginLeft: 'auto',
-                marginRight: 'auto',
-            }}
+            className="canvas-shell"
+            style={{ width: `${canvasSize.width}px`, height: `${canvasSize.height}px` }}
+            aria-label="Monitor layout canvas"
         >
-            {monitors.map((m, idx) => {
+            {monitors.map((m) => {
                 const left = (m.x - paddedBounds.minX) * scale;
                 const top = (m.y - paddedBounds.minY) * scale;
 
@@ -132,7 +148,7 @@ function MonitorsCanvas({ monitors, selected, onSelect, onMove }) {
 
                 return (
                     <div
-                        key={idx}
+                        key={m.name}
                         onMouseDown={(e) => {
                             const boxRect = e.currentTarget.getBoundingClientRect();
                             const offsetX = e.clientX - boxRect.left;
@@ -140,26 +156,20 @@ function MonitorsCanvas({ monitors, selected, onSelect, onMove }) {
                             setDragging({ name: m.name, offsetX, offsetY });
                             onSelect(m);
                         }}
-                        style={{
-                            position: 'absolute',
-                            left,
-                            top,
-                            width,
-                            height,
-                            border: '2px solid black',
-                            background: selected?.name === m.name ? '#add8e6' : '#ddd',
-                            textAlign: 'center',
-                            fontSize: '0.8rem',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            cursor: isDragging ? 'grabbing' : 'grab',
-                            userSelect: 'none',
-                            color: 'black',
-                        }}
+                        className={`monitor-tile${selected?.name === m.name ? ' selected' : ''}${
+                            isDragging ? ' dragging' : ''
+                        }`}
+                        style={{ left, top, width, height }}
+                        role="button"
+                        tabIndex={0}
+                        aria-label={`Monitor ${m.name}`}
                     >
-                        <strong>{m.name} - </strong>
-                        {m.make}-{m.model}
+                        <div>
+                            <strong>{m.name}</strong>
+                            <div className="helper-text">
+                                {m.make}-{m.model}
+                            </div>
+                        </div>
                     </div>
                 );
             })}
@@ -171,6 +181,8 @@ function MonitorsView() {
     const [monitors, setMonitors] = useState([]);
     const [selectedMonitor, setSelectedMonitor] = useState(null);
     const [error, setError] = useState(null);
+    const [loading, setLoading] = useState(true);
+    const [status, setStatus] = useState('');
 
     useEffect(() => {
         const fetchMonitors = async () => {
@@ -178,27 +190,37 @@ function MonitorsView() {
                 const json = await GetMonitorsJSON();
                 const parsed = JSON.parse(json);
                 setMonitors(parsed);
+                setSelectedMonitor(parsed[0] || null);
             } catch (err) {
                 console.error('Error parsing monitor data:', err);
-                setError('Failed to load monitors.');
+                setError('Failed to load monitors. Please retry or check your configuration.');
+            } finally {
+                setLoading(false);
             }
         };
         fetchMonitors();
     }, []);
 
+    const syncSelectedMonitor = useCallback(
+        (updates) => {
+            setMonitors((prev) =>
+                prev.map((m) => (m.name === selectedMonitor?.name ? { ...m, ...updates } : m)),
+            );
+            setSelectedMonitor((prev) => (prev ? { ...prev, ...updates } : prev));
+        },
+        [selectedMonitor?.name],
+    );
+
     const handleMonitorClick = (monitor) => {
         setSelectedMonitor(monitor);
+        setStatus('');
     };
 
     const handleMoveMonitor = (name, newX, newY) => {
         setMonitors((prev) => prev.map((m) => (m.name === name ? { ...m, x: newX, y: newY } : m)));
 
         if (selectedMonitor?.name === name) {
-            setSelectedMonitor((prev) => ({
-                ...prev,
-                x: newX,
-                y: newY,
-            }));
+            setSelectedMonitor((prev) => (prev ? { ...prev, x: newX, y: newY } : prev));
         }
     };
 
@@ -210,28 +232,32 @@ function MonitorsView() {
             ? current.filter((w) => w !== workspaceNum)
             : [...current, workspaceNum].sort();
 
-        setMonitors((prev) =>
-            prev.map((m) => (m.name === selectedMonitor.name ? { ...m, workspaces: updated } : m)),
-        );
+        syncSelectedMonitor({ workspaces: updated });
     };
 
     const generateMonitorLine = (m) => {
         return `monitor=${m.name},${m.width}x${m.height}@${m.refreshRate},${m.x}x${m.y},${m.scale},transform,${m.transform}`;
     };
 
-    if (error) {
-        return <p>{error}</p>;
-    }
-    useEffect(() => {
-        if (selectedMonitor) {
-            const updated = monitors.find((m) => m.name === selectedMonitor.name);
-            if (updated && JSON.stringify(updated) !== JSON.stringify(selectedMonitor)) {
-                setSelectedMonitor(updated);
-            }
-        }
+    const monitorConfig = useMemo(() => {
+        const monitorLines = monitors.map(generateMonitorLine);
+        const workspaceLines = monitors.flatMap((m) =>
+            (m.workspaces || []).map((ws) => `workspace=${ws},monitor:${m.name}`),
+        );
+
+        return [...monitorLines, ...workspaceLines].join('\n');
     }, [monitors]);
+
+    if (loading) {
+        return <p className="helper-text">Loading monitors…</p>;
+    }
+
+    if (error) {
+        return <p className="status-banner">{error}</p>;
+    }
+
     return (
-        <div style={{ padding: '2rem' }}>
+        <div className="monitor-layout">
             <MonitorsCanvas
                 monitors={monitors}
                 selected={selectedMonitor}
@@ -240,105 +266,95 @@ function MonitorsView() {
             />
 
             {selectedMonitor && (
-                <div>
-                    <h2>{selectedMonitor.name}</h2>
-
-                    {/* Mode selector */}
-                    <label>Mode:</label>
-                    <select
-                        value={`${selectedMonitor.width}x${selectedMonitor.height}@${selectedMonitor.refreshRate.toFixed(2)}Hz`}
-                        onChange={(e) => {
-                            const [res, rateStr] = e.target.value.split('@');
-                            const [width, height] = res.split('x').map(Number);
-                            const refreshRate = parseFloat(rateStr.replace('Hz', ''));
-                            setSelectedMonitor((prev) => ({
-                                ...prev,
-                                width,
-                                height,
-                                refreshRate,
-                            }));
-                        }}
-                    >
-                        {selectedMonitor.availableModes.map((mode, idx) => (
-                            <option key={idx} value={mode}>
-                                {mode.replace('@', ' @ ')}
-                            </option>
-                        ))}
-                    </select>
-
-                    <br />
-                    <br />
-
-                    {/* Transform selector */}
-                    <label>Rotation:</label>
-                    <select
-                        value={selectedMonitor.transform}
-                        onChange={(e) =>
-                            setSelectedMonitor((prev) => ({
-                                ...prev,
-                                transform: parseInt(e.target.value),
-                            }))
-                        }
-                    >
-                        <option value='0'>Normal (0°)</option>
-                        <option value='1'>90°</option>
-                        <option value='2'>180° (Upside Down)</option>
-                        <option value='3'>270°</option>
-                    </select>
-
-                    <br />
-                    <br />
-
-                    {/* Workspace checkboxes */}
-                    <label>Assigned Workspaces:</label>
-                    <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-                        {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => (
-                            <label key={n} style={{ display: 'flex', alignItems: 'center' }}>
-                                <input
-                                    type='checkbox'
-                                    checked={selectedMonitor.workspaces?.includes(n) || false}
-                                    onChange={() => toggleWorkspace(n)}
-                                />
-                                &nbsp;{n}
-                            </label>
-                        ))}
+                <div className="controls-panel" aria-live="polite">
+                    <div className="action-row">
+                        <div>
+                            <h2>{selectedMonitor.name}</h2>
+                            <p className="helper-text">Adjust resolution, rotation, and workspace assignments.</p>
+                        </div>
+                        <div className="meta-row">
+                            <span>
+                                Position: {selectedMonitor.x}x{selectedMonitor.y}
+                            </span>
+                            <span>
+                                Scale: {selectedMonitor.scale}
+                            </span>
+                        </div>
                     </div>
 
-                    <br />
+                    <div className="form-row">
+                        <label htmlFor="mode-select">Mode</label>
+                        <select
+                            id="mode-select"
+                            className="select-input"
+                            value={`${selectedMonitor.width}x${selectedMonitor.height}@${selectedMonitor.refreshRate.toFixed(2)}Hz`}
+                            onChange={(e) => {
+                                const [res, rateStr] = e.target.value.split('@');
+                                const [width, height] = res.split('x').map(Number);
+                                const refreshRate = parseFloat(rateStr.replace('Hz', ''));
+                                syncSelectedMonitor({ width, height, refreshRate });
+                            }}
+                        >
+                            {selectedMonitor.availableModes.map((mode) => (
+                                <option key={mode} value={mode}>
+                                    {mode.replace('@', ' @ ')}
+                                </option>
+                            ))}
+                        </select>
+                    </div>
 
-                    <p>
-                        <strong>Config Line:</strong>
-                    </p>
-                    <code>{generateMonitorLine(selectedMonitor)}</code>
+                    <div className="form-row">
+                        <label htmlFor="rotation-select">Rotation</label>
+                        <select
+                            id="rotation-select"
+                            className="select-input"
+                            value={selectedMonitor.transform}
+                            onChange={(e) => syncSelectedMonitor({ transform: parseInt(e.target.value, 10) })}
+                        >
+                            <option value="0">Normal (0°)</option>
+                            <option value="1">90°</option>
+                            <option value="2">180° (Upside Down)</option>
+                            <option value="3">270°</option>
+                        </select>
+                    </div>
+
+                    <div className="form-row">
+                        <label htmlFor="workspaces">Assigned Workspaces</label>
+                        <div id="workspaces" className="checklist">
+                            {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => (
+                                <label key={n} style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
+                                    <input
+                                        type="checkbox"
+                                        checked={selectedMonitor.workspaces?.includes(n) || false}
+                                        onChange={() => toggleWorkspace(n)}
+                                    />
+                                    {n}
+                                </label>
+                            ))}
+                        </div>
+                        <p className="helper-text">Use workspaces to pin applications to a specific display.</p>
+                    </div>
+
+                    <div className="form-row">
+                        <label htmlFor="config-preview">Config Preview</label>
+                        <code id="config-preview" className="code-block">
+                            {monitorConfig}
+                        </code>
+                    </div>
+
+                    <button
+                        className="save-button"
+                        onClick={async () => {
+                            setStatus('');
+                            const result = await WriteMonitorConfig(monitorConfig);
+                            setStatus(result);
+                        }}
+                    >
+                        Save to monitors.conf
+                    </button>
+                    {status && <div className="status-banner">{status}</div>}
                 </div>
             )}
-
-            <button
-                onClick={async () => {
-                    // 1. If there's a selectedMonitor, sync it back into monitors
-                    const syncedMonitors = selectedMonitor
-                        ? monitors.map((m) => (m.name === selectedMonitor.name ? selectedMonitor : m))
-                        : monitors;
-
-                    // 2. Generate monitor lines
-                    const monitorLines = syncedMonitors.map(generateMonitorLine);
-
-                    // 3. Generate workspace lines
-                    const workspaceLines = syncedMonitors.flatMap((m) =>
-                        (m.workspaces || []).map((ws) => `workspace=${ws},monitor:${m.name}`),
-                    );
-
-                    // 4. Join into final config
-                    const config = [...monitorLines, ...workspaceLines].join('\n');
-
-                    // 5. Write to file
-                    const result = await WriteMonitorConfig(config);
-                    alert(result);
-                }}
-                style={{ marginTop: '1rem', padding: '0.5rem 1rem' }}
-            >
-                Save to monitors.conf
-            </button>
         </div>
     );
 }
